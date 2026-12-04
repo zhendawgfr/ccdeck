@@ -9,6 +9,7 @@ mod bridge;
 mod history;
 mod info;
 mod keys;
+mod leader;
 mod pane;
 mod state;
 mod theme;
@@ -75,6 +76,7 @@ fn main() -> Result<()> {
     }
     let dirs = app::cli_dirs(&args[1..])?;
     theme::load();
+    leader::load();
     let prepared = bridge::prepare()?;
     run(dirs, prepared)
 }
@@ -166,6 +168,8 @@ fn run(dirs: Vec<PathBuf>, prepared: bridge::Prepared) -> Result<()> {
     });
 
     let mut app = app::App::new(prepared, tx);
+    app.cmd_k = enhanced;
+    app.leader_warning = leader::current() == leader::DEFAULT && leader::macos_takes_ctrl_space();
     let start = app.restore(state::load(), dirs);
     // Lay out once so the first Claude starts at its real size, then open it.
     terminal.draw(|f| ui::draw(f, &mut app))?;

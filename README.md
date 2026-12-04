@@ -92,12 +92,13 @@ A session whose Claude exited (`✗`) restarts the same way: focus it and press 
 
 ## Keys
 
-`Ctrl+Space` is the leader key (like tmux's prefix). Claude Code already uses many `Alt+letter`
+`Ctrl+Space` is the leader key (like tmux's prefix); you can pick another one with *Leader key…* in
+the palette (see [Terminal setup](#terminal-setup-macos)). Claude Code already uses many `Alt+letter`
 keys, so ccdeck binds only the leader plus a few `Alt` keys that Claude Code leaves free.
 
 | Keys | Action |
 |---|---|
-| `Cmd+K` (or `Ctrl+Space p`) | **command palette**: every action with its shortcut, plus live sessions and spaces. Type to filter, Enter to run |
+| `Cmd+K` (or `Ctrl+Space p`) | **command palette**: every action with its shortcut, plus live sessions and spaces. Type to filter, Enter to run. `Cmd+K` needs a terminal with the kitty keyboard protocol (Ghostty, kitty, WezTerm); elsewhere, such as Terminal.app, ccdeck's tips show `Ctrl+Space p` |
 | `Ctrl+Space` then `h j k l` / arrows | focus pane |
 | `Ctrl+Space` then `.` `,` | next / previous session |
 | `Ctrl+Space` then `1`–`9` | jump to space |
@@ -117,7 +118,7 @@ keys, so ccdeck binds only the leader plus a few `Alt` keys that Claude Code lea
 | `Shift+PgUp/PgDn`, `Alt+PgUp/PgDn` | scroll half a page (in Claude too; on a Mac keyboard PgUp is `Fn+↑`) |
 | `Shift+Enter` / `Alt+Enter` | newline in Claude's prompt |
 | mouse wheel | scrolls the pane under the pointer (Claude's history, the shell's scrollback) |
-| click | focuses a pane, opens a session or space in the sidebar, picks a row in a popup |
+| click | focuses a pane, opens a session or space in the sidebar, picks a row in a popup. **☰ menu** in the status bar opens the palette, so everything works with the mouse alone |
 | drag in the shell | selects and copies to the clipboard (double-click: word, triple: line) |
 | `Shift`+drag | your terminal's own selection, anywhere |
 
@@ -127,9 +128,11 @@ The resume list (`r`) is a filter like the palette: type part of a title, `↑�
 
 ### Terminal setup (macOS)
 
-On a Mac, `Ctrl+Space` may switch the keyboard layout instead of reaching ccdeck: if you have
-several input sources, turn off or rebind *Select the previous input source* in System Settings →
-Keyboard → Keyboard Shortcuts → Input Sources.
+On a Mac, `Ctrl+Space` may switch the keyboard layout instead of reaching ccdeck: macOS binds it to
+*Select the previous input source* by default. ccdeck checks for that at startup and says so in the
+status bar. Either turn the shortcut off (System Settings → Keyboard → Keyboard Shortcuts → Input
+Sources), or pick another leader key: click **☰ menu** → *Leader key…* and press the key you want,
+for example `Ctrl+]`. It is saved in `~/.config/ccdeck/leader`, and every tip in ccdeck follows it.
 
 **Terminal.app**: Settings → Profiles → Keyboard → check **Use Option as Meta key** (for `Alt+1`–`9`,
 `Alt+,` `Alt+.`). Terminal.app never passes `Cmd+K` to programs, so open the palette with

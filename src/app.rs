@@ -106,6 +106,8 @@ pub enum Overlay {
     Projects { query: String, cursor: usize, known: Vec<history::Project> },
     ConfirmClose(u64),
     ConfirmQuit,
+    /// Waiting for the key to use as leader; `error` explains the last refused key.
+    LeaderPick { error: Option<String> },
     Resume { space: usize, items: Vec<history::PastSession>, query: String, cursor: usize },
 }
 
@@ -145,6 +147,7 @@ pub enum Action {
     Theme,
     ScrollMode,
     Diff,
+    Leader,
 }
 
 /// One row of the "open project" picker.
@@ -288,6 +291,9 @@ pub struct Regions {
     pub info: Option<Rect>,
     /// Clickable "± diff" buttons (info panel, status bar).
     pub diff_buttons: [Option<Rect>; 2],
+    /// Status bar: "☰ menu" (opens the palette) and the "leader key taken" warning.
+    pub menu_button: Option<Rect>,
+    pub leader_warning: Option<Rect>,
     pub popup: Option<Rect>,
     pub list: Option<(Rect, usize)>, // popup list area, first item shown
 }
@@ -346,6 +352,15 @@ pub struct App {
     pub show_shell: bool,
     pub zoom: bool,
     pub follow: bool,
+    /// The terminal reports Cmd+K (kitty keyboard protocol). Terminal.app, and most terminals
+    /// behind tmux, never pass Cmd keys on: tips then point at Ctrl+Space p instead.
+    pub cmd_k: bool,
+    /// macOS keeps Ctrl+Space (the default leader) for switching input sources. Shown in the
+    /// status bar until a leader press arrives, which proves the key works after all.
+    pub leader_warning: bool,
+    /// A leader press arrived in this run. Until then the palette lists "Leader key…" near the
+    /// top: someone who opens it with the mouse may have no working leader.
+    leader_used: bool,
     pub sidebar_cursor: usize,
     pub overlay: Overlay,
     pub leader: bool,
@@ -388,6 +403,9 @@ impl App {
             show_shell: true,
             zoom: false,
             follow: true,
+            cmd_k: false,
+            leader_warning: false,
+            leader_used: false,
             sidebar_cursor: 0,
             overlay: Overlay::None,
             leader: false,
@@ -764,18 +782,22 @@ impl App {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
 
-        if self.scroll_mode && !self.leader && self.scroll_mode_key(key) {
+        let is_leader = crate::leader::current().matches(&key);
+        if self.scroll_mode && !self.leader && !is_leader && self.scroll_mode_key(key) {
             return;
         }
         if self.leader {
             self.leader = false;
-            match key.code {
-                KeyCode::Char(' ') if ctrl => {
-                    // Leader twice sends a literal Ctrl+Space to the pane.
-                    if let Some(p) = self.focused_pane() {
-                        p.write(vec![0]);
+            if is_leader {
+                // Leader twice sends the key itself to the pane.
+                if let Some(p) = self.focused_pane() {
+                    if let Some(bytes) = keys::encode(&key, p.mode().contains(TermMode::APP_CURSOR)) {
+                        p.write(bytes);
                     }
                 }
+                return;
+            }
+            match key.code {
                 KeyCode::Char(c) => match leader_action(c) {
                     Some(a) => self.run(a),
                     None => self.flash(format!("no binding: {c}")),
@@ -788,8 +810,10 @@ impl App {
             }
             return;
         }
-        if ctrl && matches!(key.code, KeyCode::Char(' ') | KeyCode::Char('@')) {
+        if is_leader {
             self.leader = true;
+            self.leader_warning = false;
+            self.leader_used = true;
             return;
         }
         if alt && !ctrl {
@@ -867,16 +891,13 @@ impl App {
     /// Scroll mode (Ctrl+Space u): j/k and arrows by line, u/d and PgUp/PgDn by half a page,
     /// Esc/q/Enter leaves. Any other key leaves and goes to the pane as usual.
     fn scroll_mode_key(&mut self, key: KeyEvent) -> bool {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char('k') | KeyCode::Up => self.scroll_by(true, Some(1)),
             KeyCode::Char('j') | KeyCode::Down => self.scroll_by(false, Some(1)),
             KeyCode::Char('K') => self.scroll_by(true, Some(5)),
             KeyCode::Char('J') => self.scroll_by(false, Some(5)),
             KeyCode::Char('u' | 'b') | KeyCode::PageUp => self.scroll_by(true, None),
-            KeyCode::Char('d' | 'f' | ' ') | KeyCode::PageDown if !ctrl || key.code != KeyCode::Char(' ') => {
-                self.scroll_by(false, None)
-            }
+            KeyCode::Char('d' | 'f' | ' ') | KeyCode::PageDown => self.scroll_by(false, None),
             KeyCode::Esc | KeyCode::Char('q' | 'i') | KeyCode::Enter => {
                 self.scroll_mode = false;
                 if let Some(p) = self.scroll_pane() {
@@ -1037,6 +1058,7 @@ impl App {
                 self.overlay = Overlay::Projects { query: String::new(), cursor: 0, known: history::known_projects() };
             }
             Action::Diff => self.toggle_diff(),
+            Action::Leader => self.overlay = Overlay::LeaderPick { error: None },
             Action::ScrollMode => {
                 if self.scroll_pane().is_some() {
                     self.scroll_mode = true;
@@ -1215,6 +1237,24 @@ impl App {
                     self.quit = true;
                 }
             }
+            Overlay::LeaderPick { .. } => {
+                let picked = match key.code {
+                    KeyCode::Esc => return,
+                    KeyCode::Backspace if key.modifiers.is_empty() => Ok(crate::leader::DEFAULT),
+                    _ => crate::leader::Leader::from_key(&key),
+                };
+                match picked {
+                    Ok(l) => {
+                        crate::leader::set(l);
+                        self.leader_warning = false;
+                        match crate::leader::save() {
+                            Ok(()) => self.flash(format!("leader: {}", l.label())),
+                            Err(e) => self.flash(format!("leader: {} (not saved: {e})", l.label())),
+                        }
+                    }
+                    Err(e) => self.overlay = Overlay::LeaderPick { error: Some(e) },
+                }
+            }
             Overlay::Resume { space, items, mut query, mut cursor } => {
                 let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
                 match key.code {
@@ -1264,9 +1304,19 @@ impl App {
         }
         let pos = Position::new(m.column, m.row);
         let r = self.regions;
-        if m.kind == MouseEventKind::Down(MouseButton::Left) && r.diff_buttons.iter().flatten().any(|b| b.contains(pos)) {
-            self.toggle_diff();
-            return true;
+        if m.kind == MouseEventKind::Down(MouseButton::Left) {
+            if r.diff_buttons.iter().flatten().any(|b| b.contains(pos)) {
+                self.toggle_diff();
+                return true;
+            }
+            if r.menu_button.is_some_and(|b| b.contains(pos)) {
+                self.run(Action::Palette);
+                return true;
+            }
+            if r.leader_warning.is_some_and(|b| b.contains(pos)) {
+                self.run(Action::Leader);
+                return true;
+            }
         }
         if r.claude.is_some_and(|(f, _)| f.contains(pos)) {
             self.pane_mouse(Target::Claude, m)
@@ -1706,6 +1756,18 @@ impl App {
             item("Key reference", "^Space ?", Action::Help),
             item("Quit ccdeck", "^Space q", Action::Quit),
         ]);
+        let leader = PaletteItem {
+            label: "Leader key…".into(),
+            detail: crate::leader::current().label(),
+            hint: String::new(),
+            action: Action::Leader,
+        };
+        if self.leader_used {
+            let at = items.iter().position(|it| matches!(it.action, Action::Theme)).map_or(items.len(), |i| i + 1);
+            items.insert(at, leader);
+        } else {
+            items.insert(1.min(items.len()), leader);
+        }
         items
     }
 
@@ -1722,7 +1784,10 @@ impl App {
         if !query.trim().is_empty() {
             scored.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
         }
-        scored.into_iter().map(|(_, it)| it).collect()
+        scored
+            .into_iter()
+            .map(|(_, it)| PaletteItem { hint: crate::leader::tip(&it.hint), ..it })
+            .collect()
     }
 
     // -----------------------------------------------------------------------------------------

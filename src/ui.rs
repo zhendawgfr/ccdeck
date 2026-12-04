@@ -69,7 +69,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         app.regions.diff_buttons[0] = draw_info(f, app, cols[i + 1]);
         app.regions.info = Some(cols[i + 1]);
     }
-    app.regions.diff_buttons[1] = draw_status(f, app, status);
+    let st = draw_status(f, app, status);
+    app.regions.diff_buttons[1] = st.diff;
+    app.regions.menu_button = st.menu;
+    app.regions.leader_warning = st.warning;
     if let Some((popup, list)) = draw_overlay(f, app, main) {
         app.regions.popup = Some(popup);
         app.regions.list = list;
@@ -375,7 +378,7 @@ fn draw_diff(f: &mut Frame, app: &mut App, area: Rect) {
         vec![
             Span::styled(format!(" {} ", d.tool), Style::new().fg(th().fg).add_modifier(Modifier::BOLD)),
             Span::styled(short_path(&d.dir, area.width.saturating_sub(50) as usize), Style::new().fg(th().muted)),
-            Span::styled("  q or ^Space d closes", Style::new().fg(th().muted)),
+            Span::styled(crate::leader::tip("  q or ^Space d closes"), Style::new().fg(th().muted)),
         ],
         focused,
     );
@@ -406,19 +409,27 @@ fn draw_empty(f: &mut Frame, app: &App, area: Rect) {
     let inner = block.inner(area);
     f.render_widget(block, area);
     let space = app.spaces.get(app.current_space).map(|s| s.name.as_str()).unwrap_or("");
-    let text = vec![
+    let mut text = vec![
         Line::styled(format!("no session in {space}"), Style::new().fg(th().fg).add_modifier(Modifier::BOLD)),
         Line::raw(""),
-        Line::from(vec![Span::styled("⌘K          ", Style::new().fg(th().accent)), Span::raw("  all commands")]),
-        Line::from(vec![Span::styled("Ctrl+Space n", Style::new().fg(th().accent)), Span::raw("  new session")]),
-        Line::from(vec![Span::styled("Ctrl+Space w", Style::new().fg(th().accent)), Span::raw("  new session in a git worktree")]),
-        Line::from(vec![Span::styled("Ctrl+Space o", Style::new().fg(th().accent)), Span::raw("  new session in another project")]),
-        Line::from(vec![Span::styled("Ctrl+Space r", Style::new().fg(th().accent)), Span::raw("  resume a past session")]),
-        Line::from(vec![Span::styled("Ctrl+Space ?", Style::new().fg(th().accent)), Span::raw("  key reference")]),
     ];
+    let keys = [
+        (if app.cmd_k { "⌘K" } else { "Ctrl+Space p" }, "all commands (or click ☰ menu)"),
+        ("Ctrl+Space n", "new session"),
+        ("Ctrl+Space w", "new session in a git worktree"),
+        ("Ctrl+Space o", "new session in another project"),
+        ("Ctrl+Space r", "resume a past session"),
+        ("Ctrl+Space ?", "key reference"),
+    ]
+    .map(|(k, v)| (crate::leader::tip(k), v));
+    let kw = keys.iter().map(|(k, _)| k.chars().count()).max().unwrap_or(0);
+    text.extend(keys.into_iter().map(|(k, v)| {
+        Line::from(vec![Span::styled(format!("{k:<kw$}"), Style::new().fg(th().accent)), Span::raw(format!("  {v}"))])
+    }));
     let h = text.len() as u16;
+    let w = text.iter().map(Line::width).max().unwrap_or(0) as u16;
     let [mid] = Layout::vertical([Constraint::Length(h)]).flex(Flex::Center).areas(inner);
-    let [mid] = Layout::horizontal([Constraint::Length(44)]).flex(Flex::Center).areas(mid);
+    let [mid] = Layout::horizontal([Constraint::Length(w)]).flex(Flex::Center).areas(mid);
     f.render_widget(Paragraph::new(text).style(Style::new().fg(th().muted)), mid);
 }
 
@@ -618,7 +629,7 @@ fn draw_info(f: &mut Frame, app: &App, area: Rect) -> Option<Rect> {
         lines.push(Line::from(vec![
             Span::styled(" GIT  ", Style::new().fg(th().title).add_modifier(Modifier::BOLD)),
             button,
-            Span::styled(" ^Space d", Style::new().fg(th().muted)),
+            Span::styled(crate::leader::tip(" ^Space d"), Style::new().fg(th().muted)),
         ]));
         match app.git.get(&s.cwd) {
             Some(g) if g.is_repo => {
@@ -739,9 +750,19 @@ fn draw_info(f: &mut Frame, app: &App, area: Rect) -> Option<Rect> {
 // Status bar + overlays
 // ---------------------------------------------------------------------------------------------
 
-/// Returns where the "± diff" button landed.
-fn draw_status(f: &mut Frame, app: &App, area: Rect) -> Option<Rect> {
+/// Clickable parts of the status bar.
+struct StatusRegions {
+    diff: Option<Rect>,
+    menu: Option<Rect>,
+    warning: Option<Rect>,
+}
+
+fn draw_status(f: &mut Frame, app: &App, area: Rect) -> StatusRegions {
     let mut spans = vec![Span::styled(" ◆ ccdeck ", Style::new().fg(th().on_accent).bg(th().title).add_modifier(Modifier::BOLD))];
+    // Works with the mouse alone: the way in when no key reaches ccdeck (leader taken, no Cmd+K).
+    let menu = Span::styled(" ☰ menu ", Style::new().fg(th().on_accent).bg(th().accent).add_modifier(Modifier::BOLD));
+    let menu_rect = Rect { x: area.x + spans[0].width() as u16, y: area.y, width: menu.width() as u16, height: 1 };
+    spans.push(menu);
     if let Some(sp) = app.spaces.get(app.current_space) {
         spans.push(Span::styled(format!(" {} {} ", app.current_space + 1, sp.name), Style::new().fg(th().fg).bg(th().surface)));
     }
@@ -773,18 +794,35 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) -> Option<Rect> {
         )
     } else if let Some((msg, _)) = &app.flash {
         Span::styled(format!(" {msg} "), Style::new().fg(th().warn))
+    } else if app.leader_warning {
+        Span::styled(
+            " ⚠ macOS may keep Ctrl+Space for switching keyboard layouts: click to pick another leader key ",
+            Style::new().fg(th().on_accent).bg(th().warn).add_modifier(Modifier::BOLD),
+        )
     } else {
         Span::styled(
-            " ⌘K commands · ^Space leader · Alt+1-9 space · Alt+,/. session ",
+            crate::leader::tip(if app.cmd_k {
+                " ⌘K commands · ^Space leader · Alt+1-9 space · Alt+,/. session "
+            } else {
+                " ^Space p commands · ^Space leader · Alt+1-9 space · Alt+,/. session "
+            }),
             Style::new().fg(th().muted),
         )
     };
+    let is_warning = app.leader_warning && !app.scroll_mode && !app.leader && app.flash.is_none();
     let used: usize = spans.iter().map(|s| s.width()).sum();
     let pad = (area.width as usize).saturating_sub(used + hint.width());
     spans.push(Span::raw(" ".repeat(pad)));
+    let hint_x = area.x + (used + pad) as u16;
+    let hint_rect = Rect { x: hint_x, y: area.y, width: (hint.width() as u16).min(area.right().saturating_sub(hint_x)), height: 1 };
     spans.push(hint);
     f.render_widget(Paragraph::new(Line::from(spans)).style(Style::new().bg(th().crust)), area);
-    (button_rect.right() <= area.right()).then_some(button_rect)
+    let fits = |r: Rect| (r.right() <= area.right()).then_some(r);
+    StatusRegions {
+        diff: fits(button_rect),
+        menu: fits(menu_rect),
+        warning: (is_warning && hint_rect.width > 0).then_some(hint_rect),
+    }
 }
 
 fn centered(area: Rect, w: u16, h: u16) -> Rect {
@@ -861,7 +899,11 @@ fn draw_overlay(f: &mut Frame, app: &App, area: Rect) -> Option<(Rect, ListRegio
         }
         Overlay::Help => {
             let keys: &[(&str, &str)] = &[
-                ("Cmd+K", "command palette (also Ctrl+Space p)"),
+                if app.cmd_k {
+                    ("Cmd+K", "command palette (also Ctrl+Space p)")
+                } else {
+                    ("Ctrl+Space p", "command palette (this terminal doesn't send Cmd+K)")
+                },
                 ("Ctrl+Space", "leader, then one of:"),
                 ("  h j k l", "focus pane (arrows work too)"),
                 ("  . / ,", "next / previous session"),
@@ -893,12 +935,14 @@ fn draw_overlay(f: &mut Frame, app: &App, area: Rect) -> Option<(Rect, ListRegio
                 .iter()
                 .map(|(k, v)| {
                     Line::from(vec![
-                        Span::styled(format!(" {k:<20}"), Style::new().fg(th().accent)),
-                        Span::styled(v.to_string(), Style::new().fg(th().fg)),
+                        Span::styled(format!(" {:<20}", crate::leader::tip(k)), Style::new().fg(th().accent)),
+                        Span::styled(crate::leader::tip(v), Style::new().fg(th().fg)),
                     ])
                 })
                 .collect();
-            let r = centered(area, 72, lines.len() as u16 + 2);
+            // As wide as the longest row (+ borders and a margin), within the screen.
+            let width = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 3;
+            let r = centered(area, width, lines.len() as u16 + 2);
             f.render_widget(Clear, r);
             f.render_widget(Paragraph::new(lines).block(pane_block(Line::from(" keys ").fg(th().title), true)), r);
             Some((r, None))
@@ -915,6 +959,7 @@ fn draw_overlay(f: &mut Frame, app: &App, area: Rect) -> Option<(Rect, ListRegio
                 None,
             ))
         }
+        Overlay::LeaderPick { error } => Some((draw_leader_pick(f, area, error.as_deref()), None)),
         Overlay::ConfirmQuit => Some((
             confirm(
                 f,
@@ -974,7 +1019,7 @@ fn draw_palette(f: &mut Frame, app: &App, area: Rect, query: &str, cursor: usize
     draw_picker(
         f,
         area,
-        " ⌘K commands ",
+        if app.cmd_k { " ⌘K commands " } else { " commands " },
         " ↑↓ move · enter run · esc close ",
         Some(query),
         "type to filter",
@@ -1056,6 +1101,35 @@ fn draw_picker(
     f.render_widget(Paragraph::new(lines), inner);
     let list = Rect { y: inner.y + header, height: inner.height.saturating_sub(header), ..inner };
     (r, (list, start))
+}
+
+fn draw_leader_pick(f: &mut Frame, area: Rect, error: Option<&str>) -> Rect {
+    let current = crate::leader::current().label();
+    let key = |k: &str| Span::styled(k.to_string(), Style::new().fg(th().accent));
+    let mut text = vec![
+        Line::styled("Press the key to use as leader", Style::new().fg(th().fg).add_modifier(Modifier::BOLD)),
+        Line::from(vec![Span::raw("now: "), key(&current)]),
+        Line::raw(""),
+        Line::raw("Ctrl or Alt + a key, or an F key. Ctrl+Space is the default, but"),
+        Line::raw("macOS may use it to switch keyboard layouts."),
+        Line::from(vec![Span::raw("Try "), key("Ctrl+]"), Span::raw(", "), key("Ctrl+\\"), Span::raw(" or "), key("F12"), Span::raw(".")]),
+        Line::raw(""),
+        Line::from(vec![key("Backspace"), Span::raw(" reset to Ctrl+Space   "), key("Esc"), Span::raw(" cancel")]),
+    ];
+    if let Some(e) = error {
+        text.push(Line::raw(""));
+        text.push(Line::styled(e.to_string(), Style::new().fg(th().warn)));
+    }
+    let r = centered(area, 70, text.len() as u16 + 2);
+    f.render_widget(Clear, r);
+    f.render_widget(
+        Paragraph::new(text)
+            .style(Style::new().fg(th().muted))
+            .wrap(Wrap { trim: true })
+            .block(pane_block(Line::from(" leader key ").fg(th().title), true)),
+        r,
+    );
+    r
 }
 
 fn confirm(f: &mut Frame, area: Rect, question: &str, detail: &str) -> Rect {
