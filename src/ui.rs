@@ -308,12 +308,16 @@ fn draw_center(f: &mut Frame, app: &mut App, area: Rect) {
     app.regions.claude = Some((claude_area, claude_inner));
 
     let shell_inner = shell_area.map(|sa| {
-        let follow = if app.follow { "follow ●" } else { "follow ○" };
+        let follow = match (app.shell_follows(), app.follow) {
+            (false, _) => "follow: zsh/fish only",
+            (true, true) => "follow ●",
+            (true, false) => "follow ○",
+        };
         let block = card(
             Kind::Shell,
             vec![
                 Span::styled(format!(" {}", short_path(&cwd, sa.width.saturating_sub(30) as usize)), Style::new().fg(th().fg)),
-                Span::styled(format!("  {follow}"), Style::new().fg(if app.follow { th().ok } else { th().muted })),
+                Span::styled(format!("  {follow}"), Style::new().fg(if app.follow && app.shell_follows() { th().ok } else { th().muted })),
             ],
             app.focus == Focus::Shell,
         );

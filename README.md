@@ -63,7 +63,7 @@ supported.
 * [Claude Code](https://docs.claude.com/en/docs/claude-code) as `claude` on your `PATH`. Use a
   recent version: the shell follows Claude through the `CwdChanged` hook (tested with 2.1.335).
 * `git`.
-* Optional: `zsh` (only zsh shells follow Claude's directory), [`gh`](https://cli.github.com)
+* Optional: `zsh` or `fish` (only these shells follow Claude's directory), [`gh`](https://cli.github.com)
   (pull request in the info panel), [`hunk`](https://hunk.dev/) (diff view;
   without it, `git diff` in `less`).
 * A terminal that passes `Cmd` and `Alt` keys through. See [Terminal setup](#terminal-setup-macos).
@@ -127,8 +127,16 @@ The resume list (`r`) is a filter like the palette: type part of a title, `↑�
 
 ### Terminal setup (macOS)
 
-The terminal app keeps `Cmd` keys for itself and turns `Option` into special characters, so two
-lines of Ghostty config are needed (`~/Library/Application Support/com.mitchellh.ghostty/config.ghostty`,
+On a Mac, `Ctrl+Space` may switch the keyboard layout instead of reaching ccdeck: if you have
+several input sources, turn off or rebind *Select the previous input source* in System Settings →
+Keyboard → Keyboard Shortcuts → Input Sources.
+
+**Terminal.app**: Settings → Profiles → Keyboard → check **Use Option as Meta key** (for `Alt+1`–`9`,
+`Alt+,` `Alt+.`). Terminal.app never passes `Cmd+K` to programs, so open the palette with
+`Ctrl+Space p`.
+
+**Ghostty**: the terminal keeps `Cmd` keys for itself and turns `Option` into special characters,
+so two lines of config are needed (`~/Library/Application Support/com.mitchellh.ghostty/config.ghostty`,
 reload with `Cmd+Shift+,`):
 
 ```
@@ -169,11 +177,13 @@ That settings file adds two things on top of your own settings:
    `git worktree add <path>` run by Claude counts too, even when Claude never `cd`s into it.
 2. ccdeck writes that path to `$CCDECK_CWD_FILE` and sends `SIGUSR1` to the shell, but only
    while the shell sits at its prompt. It never types into your command line.
-3. A small zsh integration, loaded through `ZDOTDIR` without editing your dotfiles, `cd`s and
-   redraws the prompt. A busy shell applies the change at its next prompt.
+3. A small shell integration `cd`s and redraws the prompt, without editing your dotfiles: zsh
+   loads it through `ZDOTDIR`, fish through `fish -C`. A busy shell applies the change at its
+   next prompt.
 4. If you `cd` somewhere yourself, the shell stays there until Claude moves again.
 
-Other shells than zsh don't follow yet.
+Other shells (bash, nushell…) don't follow: their shell pane opens in Claude's current directory,
+then stays where you leave it.
 
 ## Status
 

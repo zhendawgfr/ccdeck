@@ -430,6 +430,11 @@ impl App {
         self.sessions.iter_mut().find(|s| s.id == id)
     }
 
+    /// The session shells follow Claude's directory (zsh and fish; see bridge::ShellKind).
+    pub fn shell_follows(&self) -> bool {
+        bridge::ShellKind::of(&self.shell_bin).follows()
+    }
+
     pub fn current_session(&self) -> Option<&Session> {
         self.current.and_then(|id| self.session(id))
     }
@@ -605,7 +610,7 @@ impl App {
             SpawnSpec {
                 id: (id << 1) | 1,
                 program: &shell_bin,
-                args: vec!["-l".into()],
+                args: bridge::ShellKind::of(&shell_bin).args(),
                 cwd: &cwd,
                 env: bridge::shell_env(&s.key, &shell_bin),
                 cols,
@@ -1831,8 +1836,9 @@ impl App {
             bridge::save_titles(&self.titles);
         }
         if self.follow {
+            let signal = self.shell_follows();
             for s in &mut self.sessions {
-                sync_follow(s);
+                sync_follow(s, signal);
             }
         }
         if let Some(dir) = self.current_session().map(|s| s.cwd.clone()) {
@@ -2145,7 +2151,9 @@ fn read_statusline(s: &mut Session) {
 }
 
 /// Point the session's shell at Claude's working directory (see bridge::write_zsh_integration).
-fn sync_follow(s: &mut Session) {
+/// `signal`: the shell has ccdeck's integration and may be woken with SIGUSR1. Without it, only
+/// the file is written, so a shell started later opens there.
+fn sync_follow(s: &mut Session, signal: bool) {
     let Some(target) = s.follow_target.clone() else { return };
     if s.followed.as_ref() == Some(&target) || !Path::new(&target).is_dir() {
         return;
@@ -2154,7 +2162,7 @@ fn sync_follow(s: &mut Session) {
         return;
     }
     s.followed = Some(target);
-    if let Some(shell) = s.shell.as_ref() {
+    if let Some(shell) = s.shell.as_ref().filter(|_| signal) {
         if shell.at_prompt() {
             shell.signal(libc::SIGUSR1);
         }

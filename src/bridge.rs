@@ -56,6 +56,48 @@ pub fn zsh_dir() -> PathBuf {
     state_dir().join("zsh")
 }
 
+fn fish_integration_path() -> PathBuf {
+    state_dir().join("fish").join("ccdeck.fish")
+}
+
+/// The session shell, as far as following Claude's directory goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellKind {
+    Zsh,
+    Fish,
+    Other,
+}
+
+impl ShellKind {
+    pub fn of(shell: &str) -> Self {
+        match Path::new(shell).file_name().and_then(|n| n.to_str()) {
+            Some("zsh") => Self::Zsh,
+            Some("fish") => Self::Fish,
+            _ => Self::Other,
+        }
+    }
+
+    /// Whether ccdeck's integration is loaded, so the shell follows Claude and handles SIGUSR1.
+    /// Never signal any other shell: SIGUSR1's default action terminates it (bash, fish, sh…).
+    pub fn follows(self) -> bool {
+        self != Self::Other
+    }
+
+    /// Arguments that start an interactive login shell with ccdeck's integration loaded.
+    /// zsh gets it through ZDOTDIR (see `shell_env`), fish through `--init-command`, which runs
+    /// after the user's config.fish.
+    pub fn args(self) -> Vec<String> {
+        match self {
+            Self::Fish => vec![
+                "-l".into(),
+                "-C".into(),
+                format!("source {}", fish_quote(&fish_integration_path().to_string_lossy())),
+            ],
+            Self::Zsh | Self::Other => vec!["-l".into()],
+        }
+    }
+}
+
 fn titles_path() -> PathBuf {
     state_dir().join("titles.json")
 }
@@ -90,6 +132,11 @@ fn now_ms() -> u128 {
 
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Single-quote for fish, where `\` and `'` are escaped with a backslash inside single quotes.
+fn fish_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -312,6 +359,7 @@ pub fn prepare() -> Result<Prepared> {
     fs::write(&settings_file, serde_json::to_vec_pretty(&settings)?)?;
 
     write_zsh_integration()?;
+    write_fish_integration()?;
     sweep_stale_sessions();
     sanitize_env();
 
@@ -414,13 +462,43 @@ add-zsh-hook precmd _ccdeck_precmd
     Ok(())
 }
 
+/// fish version of the zsh integration above, sourced through `fish -C` (see `ShellKind::args`).
+/// Signal handlers run while fish waits at its prompt; `fish_prompt` fires before each prompt.
+fn write_fish_integration() -> Result<()> {
+    let path = fish_integration_path();
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::write(
+        &path,
+        r#"# ccdeck: follow Claude Code's working directory.
+status is-interactive; or exit
+function __ccdeck_follow
+    set -q CCDECK_CWD_FILE; and test -r "$CCDECK_CWD_FILE"; or return 1
+    set -l d (command cat -- "$CCDECK_CWD_FILE" 2>/dev/null)
+    test -n "$d"; and test "$d" != "$__ccdeck_last"; or return 1
+    set -g __ccdeck_last "$d"
+    test -d "$d"; and test "$d" != "$PWD"; or return 1
+    builtin cd -- "$d"
+end
+function __ccdeck_on_usr1 --on-signal SIGUSR1
+    __ccdeck_follow; and commandline -f repaint
+end
+function __ccdeck_on_prompt --on-event fish_prompt
+    __ccdeck_follow
+end
+"#,
+    )?;
+    Ok(())
+}
+
 /// Environment for a session's shell pane.
 pub fn shell_env(key: &str, shell: &str) -> Vec<(String, String)> {
     let mut env = vec![
         (PANE_ENV.to_string(), key.to_string()),
         ("CCDECK_CWD_FILE".to_string(), cwd_path(key).to_string_lossy().into_owned()),
     ];
-    if shell.ends_with("zsh") {
+    if ShellKind::of(shell) == ShellKind::Zsh {
         let user_zdotdir = env::var("ZDOTDIR").unwrap_or_default();
         env.push(("CCDECK_USER_ZDOTDIR".into(), user_zdotdir));
         env.push(("ZDOTDIR".into(), zsh_dir().to_string_lossy().into_owned()));
@@ -431,6 +509,25 @@ pub fn shell_env(key: &str, shell: &str) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_kinds() {
+        assert_eq!(ShellKind::of("/bin/zsh"), ShellKind::Zsh);
+        assert_eq!(ShellKind::of("/opt/homebrew/bin/fish"), ShellKind::Fish);
+        assert_eq!(ShellKind::of("fish"), ShellKind::Fish);
+        assert_eq!(ShellKind::of("/bin/bash"), ShellKind::Other);
+        assert_eq!(ShellKind::of("/usr/local/bin/nu"), ShellKind::Other);
+        assert!(!ShellKind::Other.follows(), "SIGUSR1 kills shells without the integration");
+        assert_eq!(ShellKind::Other.args(), ["-l"]);
+        assert_eq!(ShellKind::Fish.args()[..2], ["-l", "-C"]);
+    }
+
+    #[test]
+    fn fish_quoting() {
+        assert_eq!(fish_quote("/a b/c"), "'/a b/c'");
+        assert_eq!(fish_quote("it's"), r"'it\'s'");
+        assert_eq!(fish_quote(r"a\b"), r"'a\\b'");
+    }
 
     #[test]
     fn worktree_add_parsing() {
