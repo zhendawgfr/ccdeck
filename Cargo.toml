@@ -1,0 +1,31 @@
+[package]
+name = "ccdeck"
+version = "0.1.0"
+edition = "2021"
+description = "Keyboard-driven TUI cockpit for Claude Code sessions"
+license = "MIT"
+repository = "https://github.com/zhendawgfr/ccdeck"
+readme = "README.md"
+keywords = ["claude", "claude-code", "tui", "terminal", "ratatui"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+alacritty_terminal = "0.25"
+ratatui = "0.29"
+serde_json = "1"
+libc = "0.2"
+anyhow = "1"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+unicode-width = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"
